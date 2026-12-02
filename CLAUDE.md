@@ -12,7 +12,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 **技术栈:** Vue 3 + Vite + TypeScript + Pinia + @supabase/supabase-js + vue-router + vite-plugin-pwa
 
-**部署:** Vercel 托管 PWA 和添菜、链接标题、菜单邮件等 Serverless Functions。
+**部署:** Vercel 托管 PWA 和菜谱写入、链接标题、菜单邮件等 Serverless Functions。
 
 ## 常用命令
 
@@ -43,13 +43,15 @@ Vue Components (via vue-router)
 
 保存时，`POST /api/recipes` 校验 `X-Write-Pin`、菜名、类型及选填字段，用服务端的 service role 写入 `recipes`。第一次成功保存后，本机将口令记在 `localStorage` 的 `caipu-write-pin`。收到 401 时清除旧口令并重新输入，已填内容继续保留。OpenClaw 仍通过 Supabase REST API 直接录入。
 
+点击首页菜名可打开「菜谱设置」。表单预填菜名、原菜谱链接、类型、擅长程度、做法、菜系、主材料和备注。「查看菜谱详情」可阅读食材用量和烹饪步骤。保存修改时，`PATCH /api/recipes?id=<uuid>` 使用同一写入口令，仅提交改动字段及原行的 `expectedUpdatedAt`。数据库按 ID 和版本更新。遇到其他设备先保存时返回 409，页面保留当前草稿，并提供「载入最新设置」。
+
 ### 核心目录
 
 ```
 src/
 ├── views/
 │   ├── Home.vue              # 首页：筛选 + 列表
-│   ├── AddRecipe.vue         # 粘贴分享口令、手填、选择标签和保存
+│   ├── AddRecipe.vue         # 共用表单，支持粘贴新增和编辑已有菜谱
 │   └── RecipeDetail.vue      # 菜谱详情页
 ├── components/               # 菜单、标签选择器、口令弹层等界面组件
 │   ├── IngredientList.vue    # 食材清单组件
@@ -59,8 +61,9 @@ src/
 │   ├── filter.ts             # 筛选状态 + 过滤算法
 │   └── menu.ts               # 今日菜单管理
 ├── api/
-│   └── recipes.ts            # Supabase 只读查询与同源添菜接口
+│   └── recipes.ts            # Supabase 只读查询与同源新增、修改接口
 ├── utils/shareParser.ts      # 确定性分享文本解析与标签匹配
+├── utils/recipeSettings.ts   # 从已有菜谱建立独立草稿，计算修改字段
 ├── lib/
 │   └── supabase.ts           # Supabase 客户端初始化
 ├── router/
@@ -78,10 +81,13 @@ openclaw/recipe-manager.md    # OpenClaw 菜谱录入 Skill 配置
 ```
 / → Home.vue（筛选 + 列表页）
 /recipe/new → AddRecipe.vue（添一道新菜，可用 ?name= 预填菜名）
+/recipe/:id/edit → AddRecipe.vue（菜谱设置，预填该道菜的现有资料）
 /recipe/:id → RecipeDetail.vue（菜谱详情页）
 ```
 
 首页餐牌头和搜索无结果时均有添菜入口。保存后按 ID 去重置顶，新标签立即加入筛选选项。仅当当前搜索或筛选会隐藏新菜时才清空条件。首页读取 `?added=<id>` 定位菜品，显示「新添」2.2 秒后清除该参数。后台刷新期间保留尚未在读取结果中出现的新菜。
+
+已有菜谱保存后回到首页，`?updated=<id>` 定位原菜并短暂显示「已保存」。改名会同步当前设备「今日菜单」中已点的那道菜。列表和详情页根据 `updated_at` 合并读取结果，避免较旧的离线缓存覆盖刚保存的设置。
 
 ### 筛选逻辑
 
@@ -130,7 +136,7 @@ openclaw/recipe-manager.md    # OpenClaw 菜谱录入 Skill 配置
 ### 安全模型
 
 - RLS 启用：所有表公开只读 (SELECT)
-- OpenClaw 和通过口令校验的添菜接口使用 service role 写入。手机添菜只写主表，详情页沿用原菜谱链接和笔记空状态。
+- OpenClaw 和通过口令校验的菜谱写入接口使用 service role。手机新增与编辑只写 `recipes` 主表。编辑按字段更新，原有封面、烹饪时间、难度、Notion 来源、食材用量和步骤均保留。
 
 ## 环境变量
 
@@ -142,7 +148,7 @@ SUPABASE_SERVICE_ROLE_KEY=<server-only-service-role-key>
 WRITE_PIN=<server-only-write-pin>
 ```
 
-Vite 的 `local-api-dev` 中间件复用两个添菜接口。开发时缺少 `WRITE_PIN` 会在终端提示并放行校验。缺少 service role 时返回带 UUID 和时间戳的模拟菜品，可在当前页面会话联调。配置了 service role 和项目 URL 时，本地保存会真实写入对应数据库。
+Vite 的 `local-api-dev` 中间件复用菜谱写入与链接解析接口。开发时缺少 `WRITE_PIN` 会在终端提示并放行校验。缺少 service role 时，新增和修改会写入开发服务器进程的内存。已配置匿名只读连接时，也可读取已有菜谱进行模拟编辑。配置了 service role 和项目 URL 时，本地保存会真实写入对应数据库。
 
 部署前在 Vercel 项目环境变量中设置上述四项。两个服务端变量必须使用原名，`VITE_` 前缀仅用于公开的项目 URL 和匿名公钥。写入接口也兼容 `SUPABASE_URL`。生产接口缺失口令或写库配置时返回 500。菜单邮件继续使用 `RESEND_API_KEY` 和 `RECIPIENT_EMAIL`。
 
@@ -152,8 +158,8 @@ Vite 的 `local-api-dev` 中间件复用两个添菜接口。开发时缺少 `WR
 
 ## 关键约定
 
-1. **三视图架构** - 首页、独立添菜页、详情页通过 vue-router 导航，静态的 `/recipe/new` 排在详情路由前
-2. **读写分离** - 前端使用 anon key 直连 Supabase 查询，添菜经同源 Serverless 接口完成写入
+1. **三视图架构** - 首页、菜谱表单、详情页通过 vue-router 导航，添菜和设置分别使用独立路由，共用表单
+2. **读写分离** - 前端使用 anon key 直连 Supabase 查询，新增和修改经同源 Serverless 接口完成写入
 3. **PWA 离线缓存** - Service Worker 缓存 Supabase API (NetworkFirst) 和图片 (CacheFirst)
 4. **模态框** - 写入口令弹层和筛选抽屉通过 Vue Teleport 挂载到 body
 5. **分享链接** - 添菜支持小红书和抖音分享口令，菜单行和详情页均可打开原菜谱

@@ -52,7 +52,7 @@
       <p>{{ recipeStore.error }}</p>
       <button class="retry-btn" @click="recipeStore.fetchRecipes()">重试</button>
     </div>
-    <RecipeList v-else :recipes="filterStore.filteredRecipes" :highlighted-id="highlightedId" />
+    <RecipeList v-else :recipes="filterStore.filteredRecipes" :highlighted-id="highlightedId" :stamp="route.query.updated ? '已保存' : '新添'" />
 
     <FilterSheet :visible="showSheet" @close="showSheet = false" />
 
@@ -118,7 +118,7 @@ onMounted(async () => {
   await recipeStore.initialize()
 })
 
-watch([() => route.query.added, () => recipeStore.isLoading, home], async ([id, loading, root], _, onCleanup) => {
+watch([() => route.query.updated || route.query.added, () => recipeStore.isLoading, home], async ([id, loading, root], _, onCleanup) => {
   highlightedId.value = ''
   if (typeof id !== 'string' || !root || loading) return
   let cancelled = false
@@ -138,6 +138,7 @@ watch([() => route.query.added, () => recipeStore.isLoading, home], async ([id, 
     highlightedId.value = ''
     const query = { ...route.query }
     delete query.added
+    delete query.updated
     void router.replace({ query })
   }, 2200)
 }, { flush: 'post' })

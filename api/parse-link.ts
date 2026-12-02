@@ -1,5 +1,5 @@
 import type { ServerResponse } from 'node:http'
-import { readJson, sendJson, type ApiRequest } from '../server/http.js'
+import { methodNotAllowed, readJson, sendJson, type ApiRequest } from '../server/http.js'
 import { parseHttpUrl, parseShareText } from '../src/utils/shareParser.js'
 
 const allowedDomains = [
@@ -68,7 +68,7 @@ function extractTitle(html: string) {
 }
 
 export default async function handler(req: ApiRequest, res: ServerResponse) {
-  if (req.method !== 'POST') return sendJson(res, 405, { error: 'METHOD_NOT_ALLOWED' })
+  if (req.method !== 'POST') return methodNotAllowed(res, 'POST')
   const body = await readJson(req)
   try {
     if (body && typeof body === 'object' && 'url' in body && typeof body.url === 'string') {

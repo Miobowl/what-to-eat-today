@@ -19,7 +19,7 @@ const error = ref<string | null>(null)
 const metaLine = computed(() => {
   if (!recipe.value) return ''
   const parts = [
-    ...recipe.value.cuisines,
+    ...(recipe.value.cuisines ?? []),
     recipe.value.cooking_method,
     recipe.value.difficulty,
     recipe.value.cooking_time ? `${recipe.value.cooking_time} 分钟` : ''
@@ -40,9 +40,11 @@ onMounted(async () => {
   try {
     const id = route.params.id as string
     const pending = recipeStore.getPendingRecipe(id)
-    recipe.value = pending
-      ? { ...pending, recipe_ingredients: [], recipe_steps: [] }
-      : await fetchRecipeById(id)
+    if (pending) recipe.value = { ...pending, recipe_ingredients: [], recipe_steps: [] }
+    else {
+      const details = await fetchRecipeById(id)
+      if (details) recipe.value = { ...details, ...recipeStore.latestSettings(details) }
+    }
     if (!recipe.value) {
       error.value = '菜谱不存在'
     }
@@ -71,6 +73,7 @@ function openExternalUrl() {
         <AppIcon name="arrow-left" :size="18" />
         返回
       </button>
+      <RouterLink v-if="recipe" class="settings-link" :to="{ name: 'recipe-edit', params: { id: recipe.id } }">菜谱设置</RouterLink>
     </header>
 
     <div v-if="isLoading" class="status">加载中…</div>
@@ -129,7 +132,18 @@ function openExternalUrl() {
 }
 
 .topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   margin-bottom: var(--space-sm);
+}
+.settings-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  font-size: 14px;
+  color: var(--ink-2);
+  text-underline-offset: 3px;
 }
 
 .back-btn {

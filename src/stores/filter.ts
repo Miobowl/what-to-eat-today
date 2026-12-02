@@ -23,13 +23,13 @@ export const useFilterStore = defineStore('filter', () => {
       return false
     }
     const f = filters.value
-    if (skip !== 'cuisines' && f.cuisines.length > 0 && !f.cuisines.some(c => recipe.cuisines.includes(c))) {
+    if (skip !== 'cuisines' && f.cuisines.length > 0 && !f.cuisines.some(c => recipe.cuisines?.includes(c))) {
       return false
     }
     if (skip !== 'cooking_method' && f.cooking_method.length > 0 && !f.cooking_method.includes(recipe.cooking_method)) {
       return false
     }
-    if (skip !== 'ingredients' && f.ingredients.length > 0 && !f.ingredients.some(i => recipe.ingredients.includes(i))) {
+    if (skip !== 'ingredients' && f.ingredients.length > 0 && !f.ingredients.some(i => recipe.ingredients?.includes(i))) {
       return false
     }
     if (skip !== 'type' && f.type.length > 0 && !f.type.includes(recipe.type)) {
@@ -47,8 +47,8 @@ export const useFilterStore = defineStore('filter', () => {
 
   function dimensionValues(recipe: Recipe, dimension: keyof FilterState): string[] {
     switch (dimension) {
-      case 'cuisines': return recipe.cuisines
-      case 'ingredients': return recipe.ingredients
+      case 'cuisines': return recipe.cuisines ?? []
+      case 'ingredients': return recipe.ingredients ?? []
       case 'cooking_method': return recipe.cooking_method ? [recipe.cooking_method] : []
       case 'type': return recipe.type ? [recipe.type] : []
       case 'proficiency': return recipe.proficiency ? [recipe.proficiency] : []

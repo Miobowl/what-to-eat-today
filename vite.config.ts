@@ -2,7 +2,8 @@ import { defineConfig, loadEnv } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import { VitePWA } from 'vite-plugin-pwa'
 import { fileURLToPath, URL } from 'node:url'
-import { handleCreateRecipe } from './api/recipes'
+import { handleRecipeWrite } from './api/recipes'
+import type { Recipe } from './src/types/recipe'
 import parseLink from './api/parse-link'
 
 // https://vite.dev/config/
@@ -18,7 +19,8 @@ export default defineConfig({
       configureServer(server) {
         const env = loadEnv(server.config.mode, process.cwd(), '')
         if (!env.WRITE_PIN) console.info('[添菜] 本地未配置 WRITE_PIN，开发接口跳过口令校验')
-        server.middlewares.use('/api/recipes', (req, res) => handleCreateRecipe(req, res, env, true))
+        const localRecipes = new Map<string, Recipe>()
+        server.middlewares.use('/api/recipes', (req, res) => handleRecipeWrite(req, res, env, localRecipes))
         server.middlewares.use('/api/parse-link', parseLink)
         server.middlewares.use('/api/send-menu', (req, res) => {
           if (req.method === 'POST') {

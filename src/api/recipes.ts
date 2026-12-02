@@ -1,5 +1,5 @@
 import { supabase } from '@/lib/supabase'
-import type { Recipe, RecipeWithDetails } from '@/types/recipe'
+import type { Recipe, RecipeSettings, RecipeWithDetails } from '@/types/recipe'
 
 export async function fetchAllRecipes(): Promise<Recipe[]> {
   if (!supabase) {
@@ -46,11 +46,11 @@ export async function fetchRecipeById(id: string): Promise<RecipeWithDetails | n
 export type CreateRecipeRequest = Pick<Recipe, 'name' | 'type'> & Partial<Pick<Recipe,
   'external_url' | 'cuisines' | 'cooking_method' | 'ingredients' | 'proficiency' | 'tips'>>
 
-const serverErrors = ['VALIDATION_ERROR', 'SERVER_MISCONFIGURED', 'UPSTREAM_ERROR', 'METHOD_NOT_ALLOWED'] as const
+const serverErrors = ['VALIDATION_ERROR', 'SERVER_MISCONFIGURED', 'UPSTREAM_ERROR', 'METHOD_NOT_ALLOWED', 'NOT_FOUND', 'EDIT_CONFLICT'] as const
 export type RecipeErrorCode = typeof serverErrors[number] | 'INVALID_PIN' | 'REQUEST_FAILED'
 
 export class RecipeApiError extends Error {
-  constructor(readonly code: RecipeErrorCode, message: string) {
+  constructor(readonly code: RecipeErrorCode, message: string, readonly latest?: Recipe) {
     super(message)
     this.name = 'RecipeApiError'
   }
@@ -63,7 +63,7 @@ export class PinAuthError extends RecipeApiError {
   }
 }
 
-export async function createRecipe(payload: CreateRecipeRequest, pin: string): Promise<Recipe> {
+async function writeRecipe(method: 'POST' | 'PATCH', url: string, payload: object, pin: string): Promise<Recipe> {
   let response: Response
   try {
     const headers: Record<string, string> = { 'Content-Type': 'application/json', 'X-Write-Pin': pin }
@@ -72,18 +72,28 @@ export async function createRecipe(payload: CreateRecipeRequest, pin: string): P
       headers['X-Write-Pin'] = encodeURIComponent(pin)
       headers['X-Write-Pin-Encoding'] = 'percent'
     }
-    response = await fetch('/api/recipes', {
-      method: 'POST', headers, body: JSON.stringify(payload)
+    response = await fetch(url, {
+      method, headers, body: JSON.stringify(payload)
     })
   } catch {
     throw new RecipeApiError('REQUEST_FAILED', '网络连接失败，请稍后重试')
   }
   if (response.status === 401) throw new PinAuthError()
   const data = await response.json().catch(() => null)
-  if (response.status === 201 && data?.recipe?.id) return data.recipe
+  if (response.ok && data?.recipe?.id) return data.recipe
   const code = serverErrors.find(value => value === data?.error) ?? 'REQUEST_FAILED'
   const message = typeof data?.message === 'string' ? data.message : '保存失败，请稍后重试'
-  throw new RecipeApiError(code, message)
+  throw new RecipeApiError(code, message, code === 'EDIT_CONFLICT' ? data?.recipe : undefined)
+}
+
+export function createRecipe(payload: CreateRecipeRequest, pin: string) {
+  return writeRecipe('POST', '/api/recipes', payload, pin)
+}
+
+export function updateRecipe(recipe: Recipe, changes: Partial<RecipeSettings>, pin: string) {
+  return writeRecipe('PATCH', '/api/recipes?id=' + encodeURIComponent(recipe.id), {
+    ...changes, expectedUpdatedAt: recipe.updated_at || null
+  }, pin)
 }
 
 interface LinkTitle {

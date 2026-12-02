@@ -1,12 +1,12 @@
 <template>
   <div class="menu-row" :data-recipe-id="recipe.id" :class="{ 'is-just-added': highlighted }">
-    <button class="row-main" @click="openRecipe">
+    <RouterLink class="row-main" :to="{ name: 'recipe-edit', params: { id: recipe.id } }" :aria-label="`设置菜谱：${recipe.name}`">
       <span class="row-no">{{ String(number).padStart(2, '0') }}</span>
       <span class="row-text">
-        <span class="row-name">{{ recipe.name }}<span v-if="highlighted" class="new-stamp">新添</span></span>
+        <span class="row-name">{{ recipe.name }}<span v-if="highlighted" class="new-stamp">{{ stamp }}</span></span>
         <span v-if="metaLine" class="row-meta">{{ metaLine }}</span>
       </span>
-    </button>
+    </RouterLink>
     <span class="row-dots" aria-hidden="true"></span>
     <button
       v-if="externalUrl"
@@ -30,31 +30,26 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import { useRouter } from 'vue-router'
 import type { Recipe } from '@/types'
 import { useMenuStore } from '@/stores/menu'
 import AppIcon from './AppIcon.vue'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   recipe: Recipe
   number: number
   highlighted?: boolean
-}>()
+  stamp?: string
+}>(), { stamp: '新添' })
 
-const router = useRouter()
 const menuStore = useMenuStore()
 
 const isInMenu = computed(() => menuStore.hasItem(props.recipe.id))
 const externalUrl = computed(() => props.recipe.external_url || props.recipe.notion_url)
 
 const metaLine = computed(() => {
-  const parts = [...props.recipe.cuisines, props.recipe.cooking_method].filter(Boolean)
+  const parts = [...(props.recipe.cuisines ?? []), props.recipe.cooking_method].filter(Boolean)
   return parts.join(' · ')
 })
-
-function openRecipe() {
-  router.push({ name: 'recipe-detail', params: { id: props.recipe.id } })
-}
 
 function openExternalLink() {
   if (externalUrl.value) {
@@ -112,9 +107,13 @@ function addToMenu() {
 }
 
 .row-main {
-  display: flex;
+  text-decoration: none;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-content: center;
   align-items: baseline;
   gap: var(--space-sm);
+  min-height: 40px;
   min-width: 0;
   text-align: left;
   padding: 2px 0;

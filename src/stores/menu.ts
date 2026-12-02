@@ -48,6 +48,11 @@ export const useMenuStore = defineStore('menu', () => {
     return items.value.some(i => i.id === id)
   }
 
+  function renameRecipe(id: string, name: string) {
+    const item = items.value.find(item => item.id === id && !item.isCustom)
+    if (item) item.name = name
+  }
+
   function clear() {
     items.value = []
   }
@@ -64,6 +69,7 @@ export const useMenuStore = defineStore('menu', () => {
     addItem,
     removeItem,
     hasItem,
+    renameRecipe,
     clear,
     addCustomDish
   }

@@ -18,6 +18,9 @@ export interface Recipe {
   updated_at: string
 }
 
+export type RecipeSettings = Pick<Recipe,
+  'name' | 'type' | 'external_url' | 'proficiency' | 'cooking_method' | 'cuisines' | 'ingredients' | 'tips'>
+
 export interface RecipeIngredient {
   id: string
   recipe_id: string

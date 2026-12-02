@@ -32,7 +32,7 @@ function cancel() {
       <form @submit.prevent="confirm">
         <h2 id="pin-title">核对写入口令</h2>
         <p id="pin-hint" :class="{ error: invalid }" aria-live="polite">
-          {{ invalid ? '口令不正确，请重新输入' : '首次在本机添菜需输入口令，验证后自动记住' }}
+          {{ invalid ? '口令不正确，请重新输入' : '首次在本机保存菜谱需输入口令，验证后自动记住' }}
         </p>
         <input
           ref="input" v-model="pin" aria-label="写入口令" type="password" autocomplete="current-password"

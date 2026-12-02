@@ -21,6 +21,7 @@
           :recipe="item.recipe"
           :number="item.number"
           :highlighted="item.recipe.id === highlightedId"
+          :stamp="stamp"
         />
       </section>
     </template>
@@ -37,6 +38,7 @@ import RecipeCard from './RecipeCard.vue'
 const props = defineProps<{
   recipes: Recipe[]
   highlightedId?: string
+  stamp?: string
 }>()
 
 const filterStore = useFilterStore()

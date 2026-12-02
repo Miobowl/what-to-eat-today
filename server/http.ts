@@ -27,6 +27,10 @@ export async function readJson(req: ApiRequest): Promise<unknown> {
 export function sendJson(res: ServerResponse, status: number, data: unknown) {
   res.statusCode = status
   res.setHeader('Content-Type', 'application/json; charset=utf-8')
-  if (status === 405) res.setHeader('Allow', 'POST')
   res.end(JSON.stringify(data))
+}
+
+export function methodNotAllowed(res: ServerResponse, allow: string) {
+  res.setHeader('Allow', allow)
+  return sendJson(res, 405, { error: 'METHOD_NOT_ALLOWED' })
 }

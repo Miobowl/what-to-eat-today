@@ -1,15 +1,16 @@
 import { IncomingMessage, ServerResponse } from 'node:http'
 import { Socket } from 'node:net'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import recipes, { handleCreateRecipe } from '../../../api/recipes'
+import recipes, { handleRecipeWrite } from '../../../api/recipes'
 import parseLink from '../../../api/parse-link'
 import type { ApiRequest } from '../../../server/http'
-import { createRecipe, parseBareLink, PinAuthError } from '@/api/recipes'
+import { createRecipe, parseBareLink, PinAuthError, updateRecipe } from '@/api/recipes'
+import type { Recipe } from '@/types/recipe'
 
 async function request(
-  handler: typeof recipes, body: unknown, pin = 'test-pin', method = 'POST'
+  handler: typeof recipes, body: unknown, pin = 'test-pin', method = 'POST', url = '/api/recipes'
 ) {
-  const req = Object.assign(new IncomingMessage(new Socket()), { body, method })
+  const req = Object.assign(new IncomingMessage(new Socket()), { body, method, url })
   req.headers['x-write-pin'] = pin
   const res = new ServerResponse(req)
   const end = vi.spyOn(res, 'end')
@@ -18,6 +19,19 @@ async function request(
 }
 
 const fetchMock = vi.fn<typeof fetch>()
+const stored: Recipe = {
+  id: '51fa13c9-f630-44e6-9737-ed3989bf0fc7', name: '姜葱鸡', type: '主菜',
+  proficiency: '拿手菜', cooking_method: '蒸', cuisines: ['粤菜'], ingredients: ['鸡'], tips: '先腌制',
+  external_url: 'https://example.org/dish', notion_url: 'https://example.org/note',
+  cooking_time: 30, difficulty: '简单', cover_image: 'cover.jpg',
+  created_at: '2026-03-11T10:00:00Z', updated_at: '2026-12-01T10:00:00.123456+00:00'
+}
+const editUrl = '/api/recipes?id=' + stored.id
+
+function localHandler(env: NodeJS.ProcessEnv) {
+  const rows = new Map<string, Recipe>()
+  return (req: ApiRequest, res: ServerResponse) => handleRecipeWrite(req, res, env, rows)
+}
 beforeEach(() => {
   vi.stubGlobal('fetch', fetchMock.mockReset())
   vi.stubEnv('WRITE_PIN', 'test-pin')
@@ -33,7 +47,7 @@ afterEach(() => {
 describe('POST /api/recipes', () => {
   const dish = { name: '  姜葱鸡 ', type: ' 主菜 ' }
 
-  it('仅允许 POST，缺失服务端口令和错误口令均不写库', async () => {
+  it('拒绝不支持的方法，缺失服务端口令和错误口令均不写库', async () => {
     expect((await request(recipes, dish, '', 'GET')).status).toBe(405)
     expect(await request(recipes, dish, 'bad')).toMatchObject({ status: 401, data: { error: 'INVALID_PIN' } })
     vi.stubEnv('WRITE_PIN', '')
@@ -75,13 +89,84 @@ describe('POST /api/recipes', () => {
   })
 
   it('本地无配置时返回带 UUID 和时间戳的模拟菜品，配置口令后同样鉴权', async () => {
-    const local = (env: NodeJS.ProcessEnv) => (req: ApiRequest, res: ServerResponse) => handleCreateRecipe(req, res, env, true)
-    const { status, data } = await request(local({}), dish, '')
+    const { status, data } = await request(localHandler({}), dish, '')
     expect(status).toBe(201)
     expect(data.recipe.id).toMatch(/^[\da-f-]{36}$/)
     expect(Date.parse(data.recipe.created_at)).toBeGreaterThan(0)
     expect(data.recipe.updated_at).toBe(data.recipe.created_at)
-    expect((await request(local({ WRITE_PIN: 'another-pin' }), dish)).status).toBe(401)
+    expect((await request(localHandler({ WRITE_PIN: 'another-pin' }), dish)).status).toBe(401)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+})
+
+describe('PATCH /api/recipes', () => {
+  const patch = (body: unknown, url = editUrl, pin = 'test-pin') => request(recipes, body, pin, 'PATCH', url)
+
+  it('按 ID 和原始时间戳更新选中的字段，可清空选填项，保留其余资料', async () => {
+    const changed = { ...stored, name: '葱油鸡', cuisines: [], tips: '' }
+    fetchMock.mockResolvedValueOnce(Response.json([changed]))
+    expect(await patch({
+      name: ' 葱油鸡 ', cuisines: [], tips: '', expectedUpdatedAt: stored.updated_at,
+      id: 'other', created_at: '', cover_image: '', notion_url: '', difficulty: '', cooking_time: null,
+      recipe_ingredients: [], recipe_steps: []
+    })).toEqual({ status: 200, data: { recipe: changed } })
+    const [url, init] = fetchMock.mock.calls[0]!
+    expect(new URL(String(url)).pathname).toBe('/rest/v1/recipes')
+    expect(Object.fromEntries(new URL(String(url)).searchParams)).toEqual({
+      id: 'eq.' + stored.id, updated_at: 'eq.' + stored.updated_at
+    })
+    expect(init).toMatchObject({ method: 'PATCH', headers: { apikey: 'test-service-key', Prefer: 'return=representation' } })
+    expect(JSON.parse(String(init?.body))).toEqual({ name: '葱油鸡', cuisines: [], tips: '', updated_at: expect.any(String) })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    [{ name: '姜葱鸡' }, '/api/recipes'], [{ tips: '新备注' }, '/api/recipes?id=bad-id'],
+    [{ expectedUpdatedAt: stored.updated_at }, editUrl], [{ cover_image: '' }, editUrl],
+    [{ name: ' ' }, editUrl], [{ type: '' }, editUrl], [{ ingredients: '葱' }, editUrl],
+    [{ external_url: 'invalid' }, editUrl], [{ tips: '', expectedUpdatedAt: '昨天' }, editUrl]
+  ] as const)('无效目标或字段返回 400 %j', async (body, url) => {
+    expect(await patch(body, url)).toMatchObject({ status: 400, data: { error: 'VALIDATION_ERROR' } })
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('编辑与新增使用同一口令，服务端缺少凭据时停止写入', async () => {
+    expect((await patch({ tips: '' }, editUrl, 'bad')).status).toBe(401)
+    vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY', '')
+    expect((await patch({ tips: '' })).status).toBe(500)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('同时编辑时返回最新设置，已删除的菜返回 404', async () => {
+    const changes = { tips: '少放盐', expectedUpdatedAt: stored.updated_at }
+    const newest = { ...stored, name: '别人更新的菜名', updated_at: '2026-12-02T11:00:00Z' }
+    fetchMock.mockResolvedValueOnce(Response.json([])).mockResolvedValueOnce(Response.json([newest]))
+    expect(await patch(changes)).toMatchObject({ status: 409, data: { error: 'EDIT_CONFLICT', recipe: newest } })
+    const [lookup, options] = fetchMock.mock.calls[1]!
+    expect(Object.fromEntries(new URL(String(lookup)).searchParams)).toEqual({ id: 'eq.' + stored.id })
+    expect(options?.method ?? 'GET').toBe('GET')
+    fetchMock.mockResolvedValueOnce(Response.json([])).mockResolvedValueOnce(Response.json([]))
+    expect(await patch(changes)).toMatchObject({ status: 404, data: { error: 'NOT_FOUND' } })
+  })
+
+  it('旧菜谱的更新时间为空时，也通过数据库条件保护首次修改', async () => {
+    fetchMock.mockResolvedValueOnce(Response.json([{ ...stored, tips: '新备注' }]))
+    expect((await patch({ tips: '新备注', expectedUpdatedAt: null })).status).toBe(200)
+    const [url] = fetchMock.mock.calls[0]!
+    expect(new URL(String(url)).searchParams.get('updated_at')).toBe('is.null')
+  })
+
+  it('本地模拟支持连续编辑，只更新已有 ID，并检测过期版本', async () => {
+    const local = localHandler({})
+    const { data: { recipe } } = await request(local, { name: '蛋羹', type: '小荤' })
+    const url = '/api/recipes?id=' + recipe.id
+    const changes = { name: '蒸蛋羹', expectedUpdatedAt: recipe.updated_at }
+    const { status, data } = await request(local, changes, '', 'PATCH', url)
+    expect(status).toBe(200)
+    expect(data.recipe).toMatchObject({ id: recipe.id, name: '蒸蛋羹', type: '小荤', created_at: recipe.created_at })
+    expect(data.recipe.updated_at).not.toBe(recipe.updated_at)
+    expect(await request(local, changes, '', 'PATCH', url)).toMatchObject({ status: 409, data: { recipe: data.recipe } })
+    expect((await request(local, changes, '', 'PATCH', editUrl)).status).toBe(404)
     expect(fetchMock).not.toHaveBeenCalled()
   })
 })
@@ -124,7 +209,19 @@ describe('POST /api/parse-link', () => {
   })
 })
 
-describe('前端添菜请求', () => {
+describe('前端菜谱请求', () => {
+  it('编辑请求携带原行版本和已改字段，遇到冲突时返回最新菜谱', async () => {
+    const changed = { ...stored, tips: '' }
+    fetchMock.mockResolvedValueOnce(Response.json({ recipe: changed }))
+    expect(await updateRecipe(stored, { tips: '' }, 'pin')).toEqual(changed)
+    const [url, init] = fetchMock.mock.calls[0]!
+    expect(url).toBe(editUrl)
+    expect(init).toMatchObject({ method: 'PATCH', headers: { 'X-Write-Pin': 'pin' } })
+    expect(JSON.parse(String(init?.body))).toEqual({ tips: '', expectedUpdatedAt: stored.updated_at })
+    fetchMock.mockResolvedValueOnce(Response.json({ error: 'EDIT_CONFLICT', recipe: changed }, { status: 409 }))
+    await expect(updateRecipe(stored, { tips: '换新备注' }, 'pin')).rejects.toMatchObject({ code: 'EDIT_CONFLICT', latest: changed })
+  })
+
   it('中文口令通过 Fetch 请求头往返后，服务端可按原文校验', async () => {
     const pin = '厨房的口令%'
     const dish = { name: '姜葱鸡', type: '主菜' }
@@ -133,7 +230,7 @@ describe('前端添菜请求', () => {
       const headers = new Headers(init?.headers)
       const local = (req: ApiRequest, res: ServerResponse) => {
         req.headers['x-write-pin-encoding'] = headers.get('X-Write-Pin-Encoding') ?? undefined
-        return handleCreateRecipe(req, res, { WRITE_PIN: pin }, true)
+        return handleRecipeWrite(req, res, { WRITE_PIN: pin }, new Map())
       }
       const result = await request(local, JSON.parse(String(init?.body)), headers.get('X-Write-Pin')!)
       return Response.json(result.data, { status: result.status })

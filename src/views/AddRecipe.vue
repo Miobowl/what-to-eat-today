@@ -1,25 +1,31 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AppIcon from '@/components/AppIcon.vue'
 import PinDialog from '@/components/PinDialog.vue'
 import TagSelector from '@/components/TagSelector.vue'
-import { createRecipe, parseBareLink, PinAuthError } from '@/api/recipes'
+import { createRecipe, fetchRecipeById, parseBareLink, PinAuthError, RecipeApiError, updateRecipe } from '@/api/recipes'
 import { useFilterStore } from '@/stores/filter'
 import { useRecipeStore } from '@/stores/recipes'
-import { TYPE_ORDER } from '@/types/recipe'
+import { TYPE_ORDER, type Recipe, type RecipeSettings } from '@/types/recipe'
+import { changedRecipeSettings, getRecipeSettings } from '@/utils/recipeSettings'
 import { matchExistingTags, parseHttpUrl, parseShareText, type ParsedShareResult } from '@/utils/shareParser'
 
+const props = defineProps<{ id?: string }>()
 const router = useRouter()
 const route = useRoute()
 const recipeStore = useRecipeStore()
 const filterStore = useFilterStore()
-const initialName = typeof route.query.name === 'string' ? route.query.name.trim() : ''
-const form = reactive({
-  name: initialName, type: '', external_url: '', proficiency: '', cooking_method: '',
-  cuisines: [] as string[], ingredients: [] as string[], tips: ''
-})
-const editing = ref(!!initialName)
+const initialName = !props.id && typeof route.query.name === 'string' ? route.query.name.trim() : ''
+const form = reactive(getRecipeSettings({ name: initialName }))
+const showFields = ref(!!props.id || !!initialName)
+const original = shallowRef<Recipe | null>(null)
+const baseline = computed(() => getRecipeSettings(original.value ?? undefined))
+const changes = computed(() => changedRecipeSettings(baseline.value, form))
+const hasChanges = computed(() => Object.keys(changes.value).length > 0)
+const loadingRecipe = ref(!!props.id)
+const loadError = ref('')
+const conflictingRecipe = shallowRef<Recipe | null>(null)
 const pasteBox = ref<HTMLTextAreaElement | null>(null)
 const formElement = ref<HTMLFormElement | null>(null)
 const raw = ref('')
@@ -59,24 +65,26 @@ const testUrl = computed(() => parseHttpUrl(form.external_url.trim())?.href)
 const duplicate = computed(() => {
   const name = form.name.trim()
   const link = form.external_url.trim()
-  return recipeStore.recipes.find(r =>
+  return recipeStore.recipes.find(r => r.id !== props.id && (
     (name && r.name.trim() === name) || (link && (link === r.external_url || link === r.notion_url))
-  )
+  ))
 })
 const errors = computed(() => {
   const name = form.name.trim()
   const link = form.external_url.trim()
+  // 旧菜谱可能含有较长的导入字段，只校验这次会提交的设置。
+  const check = (field: keyof RecipeSettings) => !props.id || field in changes.value
   return {
-    name: !name ? '请填写菜名' : name.length > 60 ? '菜名最多 60 个字' : '',
-    link: link && (link.length > 500 || !testUrl.value) ? '请填写 500 字以内的有效 http 或 https 链接' : '',
-    type: form.type ? '' : '请选择类型',
-    cuisines: form.cuisines.length > 10 ? '菜系最多选择 10 项' : '',
-    ingredients: form.ingredients.length > 20 ? '主材料最多选择 20 项' : ''
+    name: check('name') && (!name ? '请填写菜名' : name.length > 60 ? '菜名最多 60 个字' : ''),
+    link: check('external_url') && link && (link.length > 500 || !testUrl.value) ? '请填写 500 字以内的有效 http 或 https 链接' : '',
+    type: check('type') && !form.type ? '请选择类型' : '',
+    cuisines: check('cuisines') && form.cuisines.length > 10 ? '菜系最多选择 10 项' : '',
+    ingredients: check('ingredients') && form.ingredients.length > 20 ? '主材料最多选择 20 项' : ''
   }
 })
 
 function suggestTags() {
-  if (!editing.value || (!share.value && !initialName)) return
+  if (props.id || !showFields.value || (!share.value && !initialName)) return
   const matches = matchExistingTags(raw.value || initialName, form.name, {
     ...recipeStore.filterOptions, types: options.value.types
   }, share.value?.hashtags ?? [])
@@ -85,8 +93,34 @@ function suggestTags() {
   if (!touched.ingredients && !form.ingredients.length) form.ingredients = matches.ingredients
 }
 
+function fillFromRecipe(recipe: Recipe) {
+  original.value = recipe
+  Object.assign(form, getRecipeSettings(recipe))
+  attempted.value = false
+  saveError.value = ''
+  conflictingRecipe.value = null
+}
+
+async function loadRecipe() {
+  if (!props.id) return
+  loadingRecipe.value = true
+  loadError.value = ''
+  try {
+    const cached = recipeStore.recipes.find(row => row.id === props.id)
+    const recipe = cached ?? await fetchRecipeById(props.id)
+    if (!active) return
+    if (recipe) fillFromRecipe(recipeStore.latestSettings(recipe))
+    else loadError.value = '找不到这道菜谱'
+  } catch {
+    if (active) loadError.value = '读取菜谱失败，请重试'
+  } finally {
+    if (active) loadingRecipe.value = false
+  }
+}
+
 onMounted(async () => {
   window.scrollTo(0, 0)
+  if (props.id) void loadRecipe()
   suggestTags()
   if (!recipeStore.recipes.length) {
     await recipeStore.initialize()
@@ -112,7 +146,7 @@ async function useShare(text: string) {
   form.external_url = parsed.url
   nameEdited = keepName
   pasteHint.value = ''
-  editing.value = true
+  showFields.value = true
   suggestTags()
   if (!parsed.isBareUrl) return
 
@@ -150,7 +184,7 @@ async function readClipboard() {
 }
 async function repaste() {
   revision++
-  editing.value = false
+  showFields.value = false
   raw.value = ''
   share.value = null
   pasteHint.value = ''
@@ -164,7 +198,7 @@ function enterManually() {
   revision++
   share.value = null
   candidates.value = []
-  editing.value = true
+  showFields.value = true
 }
 function chooseName(value: string) {
   nameEdited = true
@@ -184,6 +218,7 @@ function rememberPin(pin: string | null) {
 
 async function requestSave() {
   if (saving.value || showPin.value) return
+  if (props.id && (!original.value || !hasChanges.value || conflictingRecipe.value)) return
   attempted.value = true
   saveError.value = ''
   await nextTick()
@@ -206,13 +241,15 @@ async function save(pin: string) {
   saving.value = true
   saveError.value = ''
   try {
-    const created = await createRecipe(form, pin)
+    const existing = original.value
+    const saved = existing ? await updateRecipe(existing, changes.value, pin) : await createRecipe(form, pin)
     rememberPin(pin)
-    recipeStore.prependRecipe(created)
+    if (existing) recipeStore.replaceRecipe(saved)
+    else recipeStore.prependRecipe(saved)
     if (!active) return
     showPin.value = false
-    if (!filterStore.matchesFilters(created)) filterStore.clearAll()
-    await router.replace({ name: 'home', query: { added: created.id } })
+    if (!filterStore.matchesFilters(saved)) filterStore.clearAll()
+    await router.replace({ name: 'home', query: existing ? { updated: saved.id } : { added: saved.id } })
   } catch (error) {
     if (error instanceof PinAuthError) {
       rememberPin(null)
@@ -220,6 +257,10 @@ async function save(pin: string) {
       showPin.value = true
     } else {
       showPin.value = false
+      if (error instanceof RecipeApiError && error.code === 'EDIT_CONFLICT' && error.latest && error.latest.id === props.id) {
+        conflictingRecipe.value = error.latest
+        recipeStore.replaceRecipe(error.latest)
+      }
       saveError.value = error instanceof Error ? error.message : '保存失败，请稍后重试'
     }
   } finally {
@@ -237,10 +278,14 @@ function goBack() {
   <main class="add-recipe">
     <header class="topbar">
       <button type="button" class="back" :disabled="saving" @click="goBack"><AppIcon name="arrow-left" /> 返回</button>
-      <h1>添一道新菜</h1>
+      <h1>{{ id ? '菜谱设置' : '添一道新菜' }}</h1>
     </header>
 
-    <section v-if="!editing" class="paste-area" aria-label="粘贴分享口令">
+    <p v-if="loadingRecipe" class="load-status" role="status">正在读取菜谱…</p>
+    <div v-else-if="loadError" class="load-status" role="alert">
+      {{ loadError }} <button type="button" class="text-action" @click="loadRecipe">重新加载</button>
+    </div>
+    <section v-else-if="!showFields" class="paste-area" aria-label="粘贴分享口令">
       <div class="paste-panel">
         <textarea
           ref="pasteBox" v-model="raw" rows="3" aria-label="分享口令" placeholder="粘贴小红书或抖音分享口令…"
@@ -257,7 +302,12 @@ function goBack() {
     </section>
 
     <form v-else ref="formElement" class="recipe-form" novalidate @submit.prevent="requestSave">
-      <div class="receipt">
+      <div v-if="id" class="edit-tools">
+        <RouterLink class="text-action" :to="{ name: 'recipe-detail', params: { id } }">
+          查看菜谱详情 <AppIcon name="arrow-up-right" :size="14" />
+        </RouterLink>
+      </div>
+      <div v-else class="receipt">
         <span role="status"><AppIcon v-if="share" name="check" :size="15" />{{ receipt }}</span>
         <button type="button" :disabled="saving" @click="repaste"><AppIcon name="refresh" :size="13" />重新粘贴</button>
       </div>
@@ -316,8 +366,13 @@ function goBack() {
         </div>
       </fieldset>
       <footer class="save-bar">
-        <p v-if="saveError" class="error" role="alert">{{ saveError }}</p>
-        <button class="save" :disabled="saving">{{ saving ? '保存中…' : '收入菜单' }}</button>
+        <p v-if="saveError" class="error" role="alert">
+          {{ saveError }}
+          <button v-if="conflictingRecipe" type="button" class="text-action" @click="fillFromRecipe(conflictingRecipe)">载入最新设置</button>
+        </p>
+        <button class="save" :disabled="saving || (!!id && (!hasChanges || !!conflictingRecipe))">
+          {{ saving ? '保存中…' : id ? '保存修改' : '收入菜单' }}
+        </button>
       </footer>
     </form>
     <PinDialog v-if="showPin" :invalid="invalidPin" :busy="saving" @cancel="showPin = false" @confirm="save" />
@@ -348,6 +403,18 @@ h1 { font: 400 18px/1.4 var(--font-display); letter-spacing: 0.06em; }
 }
 .back, .receipt button, .duplicate a, .icon-btn, .manual { min-height: 40px; }
 .back { font-size: 15px; color: var(--ink-2); }
+.load-status { margin-top: var(--space-lg); text-align: center; color: var(--ink-2); }
+.edit-tools { display: flex; justify-content: flex-end; margin-bottom: var(--space-sm); }
+.text-action {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  min-height: 40px;
+  color: var(--ink-2);
+  font-size: 13px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 .paste-area { margin-top: var(--space-lg); text-align: center; }
 .paste-panel {
   padding: var(--space-md);
