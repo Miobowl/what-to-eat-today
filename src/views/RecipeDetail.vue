@@ -2,6 +2,7 @@
 import { ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { fetchRecipeById } from '@/api/recipes'
+import { useRecipeStore } from '@/stores/recipes'
 import type { RecipeWithDetails } from '@/types/recipe'
 import AppIcon from '@/components/AppIcon.vue'
 import IngredientList from '@/components/IngredientList.vue'
@@ -9,6 +10,7 @@ import StepList from '@/components/StepList.vue'
 
 const route = useRoute()
 const router = useRouter()
+const recipeStore = useRecipeStore()
 
 const recipe = ref<RecipeWithDetails | null>(null)
 const isLoading = ref(true)
@@ -37,7 +39,10 @@ const externalUrl = computed(() =>
 onMounted(async () => {
   try {
     const id = route.params.id as string
-    recipe.value = await fetchRecipeById(id)
+    const pending = recipeStore.getPendingRecipe(id)
+    recipe.value = pending
+      ? { ...pending, recipe_ingredients: [], recipe_steps: [] }
+      : await fetchRecipeById(id)
     if (!recipe.value) {
       error.value = '菜谱不存在'
     }

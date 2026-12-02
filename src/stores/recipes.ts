@@ -7,6 +7,8 @@ export const useRecipeStore = defineStore('recipes', () => {
   const recipes = ref<Recipe[]>([])
   const isLoading = ref(false)
   const error = ref<string | null>(null)
+  const pendingIds = new Set<string>()
+  let refreshPromise: Promise<void> | null = null
 
   const filterOptions = computed(() => {
     const cuisineSet = new Set<string>()
@@ -43,21 +45,36 @@ export const useRecipeStore = defineStore('recipes', () => {
     }
   })
 
-  async function fetchRecipes() {
-    isLoading.value = true
+  function prependRecipe(recipe: Recipe) {
+    pendingIds.add(recipe.id)
+    recipes.value = [recipe, ...recipes.value.filter(r => r.id !== recipe.id)]
+    isLoading.value = false
+    error.value = null
+  }
+
+  function getPendingRecipe(id: string) {
+    return pendingIds.has(id) ? recipes.value.find(recipe => recipe.id === id) : undefined
+  }
+
+  async function refresh() {
+    isLoading.value = recipes.value.length === 0
     error.value = null
     try {
-      recipes.value = await fetchAllRecipes()
+      const fetched = await fetchAllRecipes()
+      for (const row of fetched) pendingIds.delete(row.id)
+      // NetworkFirst 可能暂时返回写入前的列表，保留尚未从读取端见到的新菜。
+      const pending = recipes.value.filter(row => pendingIds.has(row.id))
+      recipes.value = [...pending, ...fetched]
     } catch (e) {
-      error.value = e instanceof Error ? e.message : '加载菜谱失败'
-      console.error('加载菜谱失败:', e)
+      if (!recipes.value.length) error.value = e instanceof Error ? e.message : '加载菜谱失败'
     } finally {
       isLoading.value = false
     }
   }
 
-  async function initialize() {
-    await fetchRecipes()
+  function fetchRecipes() {
+    if (!refreshPromise) refreshPromise = refresh().finally(() => { refreshPromise = null })
+    return refreshPromise
   }
 
   return {
@@ -65,7 +82,9 @@ export const useRecipeStore = defineStore('recipes', () => {
     isLoading,
     error,
     filterOptions,
+    prependRecipe,
+    getPendingRecipe,
     fetchRecipes,
-    initialize
+    initialize: fetchRecipes
   }
 })

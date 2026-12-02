@@ -41,6 +41,20 @@ describe('filter store', () => {
     expect(store.filteredRecipes).toHaveLength(4)
   })
 
+  it('提交时可用同一套搜索和筛选规则检查尚未入库的新菜', () => {
+    const store = useFilterStore()
+    const dish = makeRecipe({ id: '5', name: '杏鲍菇', type: '素菜' })
+    store.searchKeyword = ' 菇 '
+    store.toggleFilter('type', '素菜')
+    expect(store.matchesFilters(dish)).toBe(true)
+    store.toggleFilter('proficiency', '拿手菜')
+    expect(store.matchesFilters(dish)).toBe(false)
+    store.clearAll()
+    expect(store.matchesFilters(dish)).toBe(true)
+    store.searchKeyword = '牛肉'
+    expect(store.matchesFilters(dish)).toBe(false)
+  })
+
   it('同一维度内为 OR 逻辑', () => {
     const store = useFilterStore()
     store.toggleFilter('cuisines', '粤菜')

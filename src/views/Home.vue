@@ -1,8 +1,9 @@
 <template>
-  <div class="home">
+  <div ref="home" class="home">
     <!-- 餐牌头 -->
     <header class="masthead">
       <h1 class="masthead-title">今天吃啥</h1>
+      <RouterLink class="add-dish" :to="{ name: 'recipe-new' }"><AppIcon name="plus" :size="13" /> 添菜</RouterLink>
       <p class="masthead-sub">私房菜单 · 共 {{ recipeStore.recipes.length }} 道</p>
       <div class="masthead-rule" aria-hidden="true"></div>
     </header>
@@ -51,7 +52,7 @@
       <p>{{ recipeStore.error }}</p>
       <button class="retry-btn" @click="recipeStore.fetchRecipes()">重试</button>
     </div>
-    <RecipeList v-else :recipes="filterStore.filteredRecipes" />
+    <RecipeList v-else :recipes="filterStore.filteredRecipes" :highlighted-id="highlightedId" />
 
     <FilterSheet :visible="showSheet" @close="showSheet = false" />
 
@@ -69,7 +70,8 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, nextTick, onMounted, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { useRecipeStore } from '@/stores/recipes'
 import { useFilterStore } from '@/stores/filter'
 import type { Recipe, FilterState } from '@/types'
@@ -82,6 +84,10 @@ import MenuBar from '@/components/MenuBar.vue'
 
 const recipeStore = useRecipeStore()
 const filterStore = useFilterStore()
+const route = useRoute()
+const router = useRouter()
+const home = ref<HTMLElement | null>(null)
+const highlightedId = ref('')
 
 const showSheet = ref(false)
 const showDraw = ref(false)
@@ -111,6 +117,30 @@ const bestOn = computed(() => filterStore.filters.proficiency.includes('拿手�
 onMounted(async () => {
   await recipeStore.initialize()
 })
+
+watch([() => route.query.added, () => recipeStore.isLoading, home], async ([id, loading, root], _, onCleanup) => {
+  highlightedId.value = ''
+  if (typeof id !== 'string' || !root || loading) return
+  let cancelled = false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  onCleanup(() => {
+    cancelled = true
+    clearTimeout(timer)
+  })
+  await nextTick()
+  if (cancelled) return
+  const row = root.querySelector<HTMLElement>(`[data-recipe-id="${CSS.escape(id)}"]`)
+  if (!row) return
+  highlightedId.value = id
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  row.scrollIntoView({ behavior: reducedMotion ? 'auto' : 'smooth', block: 'center' })
+  timer = setTimeout(() => {
+    highlightedId.value = ''
+    const query = { ...route.query }
+    delete query.added
+    void router.replace({ query })
+  }, 2200)
+}, { flush: 'post' })
 
 function toggleBest() {
   filterStore.toggleFilter('proficiency', '拿手菜')
@@ -151,10 +181,30 @@ function doDraw() {
 
 /* 餐牌头 */
 .masthead {
+  position: relative;
   text-align: center;
   padding: var(--space-sm) 0 var(--space-md);
   animation: fadeInUp 0.5s var(--ease-out);
 }
+
+.add-dish {
+  position: absolute;
+  right: 0;
+  top: var(--space-sm);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--seal);
+  border-radius: var(--radius-xs);
+  color: var(--seal);
+  font-size: 13px;
+  text-decoration: none;
+  transition: transform 0.15s;
+}
+.add-dish::after { content: ''; position: absolute; inset: -6px; }
+.add-dish:active { transform: scale(0.96); }
 
 .masthead-title {
   font-family: var(--font-display);

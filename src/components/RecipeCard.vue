@@ -1,9 +1,9 @@
 <template>
-  <div class="menu-row">
+  <div class="menu-row" :data-recipe-id="recipe.id" :class="{ 'is-just-added': highlighted }">
     <button class="row-main" @click="openRecipe">
       <span class="row-no">{{ String(number).padStart(2, '0') }}</span>
       <span class="row-text">
-        <span class="row-name">{{ recipe.name }}</span>
+        <span class="row-name">{{ recipe.name }}<span v-if="highlighted" class="new-stamp">新添</span></span>
         <span v-if="metaLine" class="row-meta">{{ metaLine }}</span>
       </span>
     </button>
@@ -38,6 +38,7 @@ import AppIcon from './AppIcon.vue'
 const props = defineProps<{
   recipe: Recipe
   number: number
+  highlighted?: boolean
 }>()
 
 const router = useRouter()
@@ -57,7 +58,7 @@ function openRecipe() {
 
 function openExternalLink() {
   if (externalUrl.value) {
-    window.open(externalUrl.value, '_blank')
+    window.open(externalUrl.value, '_blank', 'noopener,noreferrer')
   }
 }
 
@@ -81,6 +82,33 @@ function addToMenu() {
 
 .menu-row + .menu-row {
   border-top: 1px solid var(--rule);
+}
+
+.is-just-added { position: relative; isolation: isolate; }
+.is-just-added::before {
+  content: '';
+  position: absolute;
+  inset: 0 calc(-1 * var(--space-xs));
+  z-index: -1;
+  border-radius: var(--radius-xs);
+  background: var(--seal-wash);
+  pointer-events: none;
+  animation: added-wash 2.2s ease-out both;
+}
+@keyframes added-wash { from { opacity: 1; } to { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .is-just-added::before { animation: none; }
+}
+.new-stamp {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 4px;
+  vertical-align: middle;
+  border: 1px solid var(--seal);
+  border-radius: 2px;
+  font: 12px/1.3 var(--font-display);
+  color: var(--seal);
+  white-space: nowrap;
 }
 
 .row-main {

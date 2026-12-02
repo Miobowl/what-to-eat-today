@@ -1,7 +1,9 @@
-import { defineConfig } from 'vite'
+import { defineConfig, loadEnv } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import { VitePWA } from 'vite-plugin-pwa'
 import { fileURLToPath, URL } from 'node:url'
+import { handleCreateRecipe } from './api/recipes'
+import parseLink from './api/parse-link'
 
 // https://vite.dev/config/
 export default defineConfig({
@@ -12,8 +14,12 @@ export default defineConfig({
   },
   plugins: [
     {
-      name: 'mock-send-menu',
+      name: 'local-api-dev',
       configureServer(server) {
+        const env = loadEnv(server.config.mode, process.cwd(), '')
+        if (!env.WRITE_PIN) console.info('[添菜] 本地未配置 WRITE_PIN，开发接口跳过口令校验')
+        server.middlewares.use('/api/recipes', (req, res) => handleCreateRecipe(req, res, env, true))
+        server.middlewares.use('/api/parse-link', parseLink)
         server.middlewares.use('/api/send-menu', (req, res) => {
           if (req.method === 'POST') {
             let body = ''

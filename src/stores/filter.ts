@@ -97,7 +97,7 @@ export const useFilterStore = defineStore('filter', () => {
   }
 
   return {
-    filters, filteredRecipes, searchKeyword,
+    filters, filteredRecipes, searchKeyword, matchesFilters,
     toggleFilter, clearDimension, clearAll, getRandomRecipe, randomizeDimension
   }
 })

@@ -2,6 +2,10 @@ import { supabase } from '@/lib/supabase'
 import type { Recipe, RecipeWithDetails } from '@/types/recipe'
 
 export async function fetchAllRecipes(): Promise<Recipe[]> {
+  if (!supabase) {
+    if (import.meta.env.DEV) return []
+    throw new Error('未配置菜谱数据库')
+  }
   const { data, error } = await supabase
     .from('recipes')
     .select('*')
@@ -12,6 +16,10 @@ export async function fetchAllRecipes(): Promise<Recipe[]> {
 }
 
 export async function fetchRecipeById(id: string): Promise<RecipeWithDetails | null> {
+  if (!supabase) {
+    if (import.meta.env.DEV) return null
+    throw new Error('未配置菜谱数据库')
+  }
   const { data, error } = await supabase
     .from('recipes')
     .select(`
@@ -33,4 +41,70 @@ export async function fetchRecipeById(id: string): Promise<RecipeWithDetails | n
   }
 
   return data as RecipeWithDetails
+}
+
+export type CreateRecipeRequest = Pick<Recipe, 'name' | 'type'> & Partial<Pick<Recipe,
+  'external_url' | 'cuisines' | 'cooking_method' | 'ingredients' | 'proficiency' | 'tips'>>
+
+const serverErrors = ['VALIDATION_ERROR', 'SERVER_MISCONFIGURED', 'UPSTREAM_ERROR', 'METHOD_NOT_ALLOWED'] as const
+export type RecipeErrorCode = typeof serverErrors[number] | 'INVALID_PIN' | 'REQUEST_FAILED'
+
+export class RecipeApiError extends Error {
+  constructor(readonly code: RecipeErrorCode, message: string) {
+    super(message)
+    this.name = 'RecipeApiError'
+  }
+}
+
+export class PinAuthError extends RecipeApiError {
+  constructor() {
+    super('INVALID_PIN', '写入口令不正确')
+    this.name = 'PinAuthError'
+  }
+}
+
+export async function createRecipe(payload: CreateRecipeRequest, pin: string): Promise<Recipe> {
+  let response: Response
+  try {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json', 'X-Write-Pin': pin }
+    // Fetch 请求头只接受字节串。中文口令经 ASCII 编码传输，服务端按原文核对。
+    if (/[^!-~]/.test(pin)) {
+      headers['X-Write-Pin'] = encodeURIComponent(pin)
+      headers['X-Write-Pin-Encoding'] = 'percent'
+    }
+    response = await fetch('/api/recipes', {
+      method: 'POST', headers, body: JSON.stringify(payload)
+    })
+  } catch {
+    throw new RecipeApiError('REQUEST_FAILED', '网络连接失败，请稍后重试')
+  }
+  if (response.status === 401) throw new PinAuthError()
+  const data = await response.json().catch(() => null)
+  if (response.status === 201 && data?.recipe?.id) return data.recipe
+  const code = serverErrors.find(value => value === data?.error) ?? 'REQUEST_FAILED'
+  const message = typeof data?.message === 'string' ? data.message : '保存失败，请稍后重试'
+  throw new RecipeApiError(code, message)
+}
+
+interface LinkTitle {
+  ok: boolean
+  title: string
+  candidates: string[]
+}
+
+export async function parseBareLink(url: string): Promise<LinkTitle> {
+  const controller = new AbortController()
+  const timeout = setTimeout(() => controller.abort(), 3000)
+  try {
+    const response = await fetch('/api/parse-link', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url }), signal: controller.signal
+    })
+    if (response.ok) {
+      const data = await response.json()
+      if (data?.ok && typeof data.title === 'string' && Array.isArray(data.candidates)) return data
+    }
+  } catch { /* 查询失败时继续手填菜名。 */ }
+  finally { clearTimeout(timeout) }
+  return { ok: false, title: '', candidates: [] }
 }

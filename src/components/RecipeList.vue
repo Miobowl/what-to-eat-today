@@ -3,6 +3,9 @@
     <div v-if="recipes.length === 0" class="empty">
       <span class="empty-title">没有找到符合条件的菜</span>
       <span class="empty-hint">试试调整筛选条件</span>
+      <RouterLink v-if="keyword" class="empty-add" :to="{ name: 'recipe-new', query: { name: keyword } }">
+        把『{{ keyword }}』添进菜单 <AppIcon name="plus" :size="13" />
+      </RouterLink>
     </div>
 
     <template v-else>
@@ -17,6 +20,7 @@
           :key="item.recipe.id"
           :recipe="item.recipe"
           :number="item.number"
+          :highlighted="item.recipe.id === highlightedId"
         />
       </section>
     </template>
@@ -25,14 +29,18 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import type { Recipe } from '@/types'
+import { TYPE_ORDER, type Recipe } from '@/types'
+import { useFilterStore } from '@/stores/filter'
+import AppIcon from './AppIcon.vue'
 import RecipeCard from './RecipeCard.vue'
 
 const props = defineProps<{
   recipes: Recipe[]
+  highlightedId?: string
 }>()
 
-const TYPE_ORDER = ['主菜', '小荤', '素菜', '蔬菜', '汤', '主食']
+const filterStore = useFilterStore()
+const keyword = computed(() => filterStore.searchKeyword.trim())
 
 interface NumberedRecipe {
   recipe: Recipe
@@ -127,5 +135,21 @@ const groups = computed<RecipeGroup[]>(() => {
 .empty-hint {
   font-size: 13px;
   color: var(--ink-3);
+}
+
+.empty-add {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  max-width: 100%;
+  min-height: 40px;
+  margin-top: var(--space-sm);
+  padding: var(--space-xs) var(--space-md);
+  border: 1px solid var(--seal);
+  border-radius: var(--radius-xs);
+  color: var(--seal);
+  font-size: 13px;
+  text-decoration: none;
+  overflow-wrap: anywhere;
 }
 </style>

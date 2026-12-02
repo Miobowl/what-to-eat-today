@@ -1,3 +1,5 @@
+export const TYPE_ORDER = ['主菜', '小荤', '素菜', '蔬菜', '汤', '主食']
+
 export interface Recipe {
   id: string
   name: string

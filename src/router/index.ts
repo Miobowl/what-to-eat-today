@@ -9,6 +9,11 @@ const router = createRouter({
       component: () => import('@/views/Home.vue')
     },
     {
+      path: '/recipe/new',
+      name: 'recipe-new',
+      component: () => import('@/views/AddRecipe.vue')
+    },
+    {
       path: '/recipe/:id',
       name: 'recipe-detail',
       component: () => import('@/views/RecipeDetail.vue')
